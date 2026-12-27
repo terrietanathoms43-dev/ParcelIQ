@@ -23,7 +23,7 @@ Set `VITE_PARCEL_API_URL` to the agreed HTTPS API base URL if it is not at the d
 1. Register a parcel in two steps: contact information and parcel details. The server supplies the tracking number.
 2. Print or download the real QR shipping label. Attach it to the parcel.
 3. Tap the QR icon beside tracking-number entry to open the full-screen rear camera; scan the parcel label, use the gallery, or enter the tracking number manually.
-4. Verify the located parcel and confirm its next movement. Expand movement history when needed.
+4. Verify the located parcel and confirm its next movement. Open History from the selected parcel summary to view its chronological record (latest first). The signing screen contains no movement history.
 5. When out for delivery, record the recipient's name, draw their signature, and confirm receipt. The server must persist the proof and final status atomically.
 
 ## Backend integration — proposed contract (Matthew)
@@ -49,6 +49,6 @@ npm test
 
 Tests intercept the HTTP API with isolated fixtures in `tests/` only. Those fixtures are never compiled into the application. FFmpeg supports the simulated-camera test, or skip it with `npm test -- --grep-invert "live camera"`. Set CHROMIUM_PATH to use an existing Chromium.
 
-17 automated tests passed on December 27, 2026: true QR label generation and decoding, simulated camera scanning, camera permissions and stream cleanup, torch capability, manual lookup, gallery retry, registration validation and draft preservation, movement and delivery, signature touch capture and undo, responsive layouts, keyboard and accessibility checks, and clean production UI with authorization and service error handling.
+17 automated tests passed on December 27, 2026: true QR label generation and decoding, simulated camera scanning, camera permissions and stream cleanup, torch capability, manual lookup, gallery retry, registration validation and draft preservation, movement and delivery, signature touch capture and undo, responsive layouts, keyboard, standalone movement-history dialog and accessibility checks, and clean production UI with authorization and service error handling.
 
 Release blockers: agreed and implemented team API, authenticated staff shell, real persistent storage and authorization/integration/security tests, final design tokens, actual phone camera/torch and printed-label verification. The Workstreams document has not been available; this follows the stated team assignment. No service keys or real parcel data are included.

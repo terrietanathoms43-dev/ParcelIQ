@@ -275,6 +275,9 @@ test("automated accessibility checks across the four workflow views",async({page
   await page.getByRole("button",{name:"Find another"}).click();
   await findTestParcel(page);
   await audit("scan");
+  await page.getByRole("button",{name:"View movement history"}).click();
+  await audit("history dialog");
+  await page.getByRole("button",{name:"Close movement history"}).click();
   await page.getByRole("button",{name:"Capture signature"}).click();
   await audit("delivery");
   await page.getByRole("button",{name:"Scan QR code"}).click();
@@ -369,18 +372,31 @@ test("two-step registration preserves draft on Back and tab switching and keeps 
   await expect(page.getByLabel("Sender name")).toHaveValue("");
 });
 
-test("mobile shows only relevant parcel controls, keeps scanner available and expands history on demand",async({page})=>{
+test("mobile keeps history in its own dialog and entirely off the signing screen",async({page})=>{
   await page.goto("/");
   await page.getByRole("button",{name:"Scan & move",exact:true}).click();
   await expect(page.getByRole("heading",{name:"Record movement"})).toHaveCount(0);
   await findTestParcel(page);
   await expect(page.getByLabel("Tracking number",{exact:true})).toBeHidden();
   await expect(page.getByRole("button",{name:"Scan QR code"})).toBeVisible();
-  await expect(page.locator(".history")).not.toHaveAttribute("open","");
-  await page.locator(".history summary").click();
-  await expect(page.locator(".history")).toHaveAttribute("open","");
-  await expect(page.locator(".history li")).toHaveCount(4);
+  const historyButton=page.getByRole("button",{name:"View movement history"});
+  const history=page.getByRole("dialog",{name:"Movement history"});
+  await expect(historyButton).toBeVisible();
+  await expect(history).toBeHidden();
+  await historyButton.click();
+  await expect(history).toBeVisible();
+  await expect(history.locator(".movement-timeline li")).toHaveCount(4);
+  await expect(history.locator(".movement-timeline li").first()).toContainText("Out for delivery");
+  await expect(history.locator(".movement-timeline li").last()).toContainText("Registered");
+  await page.keyboard.press("Escape");
+  await expect(history).toBeHidden();
+  await expect(historyButton).toBeFocused();
+  await historyButton.click();
+  await history.getByRole("button",{name:"Close movement history"}).click();
+  await expect(history).toBeHidden();
   await page.getByRole("button",{name:"Capture signature"}).click();
+  await expect(page.getByRole("button",{name:"View movement history"})).toHaveCount(0);
+  await expect(page.locator(".movement-history-dialog")).toHaveCount(0);
   await page.getByLabel("Received by").fill("Demo recipient");
   await touchSignature(page);
   await expect(page.getByRole("button",{name:"Confirm delivery"})).toBeEnabled();

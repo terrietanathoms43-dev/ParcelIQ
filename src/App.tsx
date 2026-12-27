@@ -13,7 +13,7 @@ type FeedbackValue = {area: Area; type: "error" | "good"; text: string} | null;
 const empty: Registration = {sender: "", recipient: "", recipientPhone: "", origin: "Kingston", destination: "Montego Bay", description: "", weight: ""};
 const errorMessage = (err: unknown) => err instanceof Error ? err.message : "An unexpected error occurred. Try again.";
 
-function UiIcon({name, size = 22}: {name: "register" | "scan" | "delivery" | "arrow" | "back" | "copy" | "print" | "download" | "check" | "package"; size?: number}) {
+function UiIcon({name, size = 22}: {name: "register" | "scan" | "delivery" | "arrow" | "back" | "copy" | "print" | "download" | "check" | "package" | "history" | "close"; size?: number}) {
   if (name === "scan") return <ScanIcon size={size}/>;
   const path = {
     register: <><path d="M12 3 3.5 7.5v9L12 21l8.5-4.5v-9L12 3zM3.5 7.5 12 12l8.5-4.5M12 12v9"/><path d="M7.8 5.3l8.5 4.4"/></>,
@@ -24,7 +24,9 @@ function UiIcon({name, size = 22}: {name: "register" | "scan" | "delivery" | "ar
     copy: <><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></>,
     print: <><path d="M7 8V3h10v5M7 17H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-3M7 14h10v7H7z"/><path d="M18 12h.01"/></>,
     download: <path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/>,
-    check: <path d="m5 12 4 4 10-10"/>
+    check: <path d="m5 12 4 4 10-10"/>,
+    history: <><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></>,
+    close: <path d="m6 6 12 12M18 6 6 18"/>
   }[name];
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{path}</svg>;
 }
@@ -40,7 +42,8 @@ function Status({parcel}: {parcel: Parcel}) {
     <i aria-hidden="true"/>{status}
   </span>;
 }
-function ParcelSummary({parcel, onLabel}: {parcel: Parcel; onLabel: () => void}) {
+function ParcelSummary({parcel, onLabel, showHistory = false}: {parcel: Parcel; onLabel: () => void; showHistory?: boolean}) {
+  const historyDialog = useRef<HTMLDialogElement>(null);
   return <div className="parcel-summary">
     <div className="summary-top">
       <div>
@@ -53,20 +56,34 @@ function ParcelSummary({parcel, onLabel}: {parcel: Parcel; onLabel: () => void})
       <div><dt>Recipient</dt><dd>{parcel.recipient}</dd></div>
       <div><dt>Contents</dt><dd>{parcel.description}</dd></div>
     </dl>
-    <div className="summary-footer"><div className="route"><span>{parcel.origin}</span><UiIcon name="arrow" size={15}/><span>{parcel.destination}</span></div>
-    <button type="button" className="link label-link" onClick={onLabel} aria-label="View QR label"><ScanIcon size={17}/> QR label</button></div>
+    <div className={"summary-footer" + (showHistory ? " with-history" : "")}>
+      <div className="route"><span>{parcel.origin}</span><UiIcon name="arrow" size={15}/><span>{parcel.destination}</span></div>
+      <div className="summary-tools">
+        <button type="button" className="link label-link" onClick={onLabel} aria-label="View QR label"><ScanIcon size={17}/> QR label</button>
+        {showHistory && <button type="button" className="link label-link" onClick={() => historyDialog.current?.showModal()} aria-label="View movement history" aria-haspopup="dialog"><UiIcon name="history" size={17}/> History</button>}
+      </div>
+    </div>
+    {showHistory && <dialog ref={historyDialog} className="movement-history-dialog" aria-labelledby="movement-history-title">
+      <div className="history-panel">
+        <header className="history-header">
+          <div><h2 id="movement-history-title">Movement history</h2><p className="history-tracking">{parcel.trackingNumber}</p></div>
+          <button type="button" className="history-close" aria-label="Close movement history" onClick={() => historyDialog.current?.close()}><UiIcon name="close" size={23}/></button>
+        </header>
+        <div className="history-scroll">
+          <ol className="movement-timeline" aria-label="Movement updates, most recent first">
+            {[...parcel.history].reverse().map((item, i) => <li key={item.recordedAt + item.status + i} className={i === 0 ? "current-event" : ""}>
+              <span className="timeline-marker" aria-hidden="true">{i === 0 ? <UiIcon name="check" size={16}/> : <span/>}</span>
+              <div className="timeline-event">
+                <div className="timeline-heading"><strong>{item.status}</strong>{i === 0 && <span className="timeline-current">Latest</span>}</div>
+                <span className="timeline-location">{item.location}</span>
+                <time dateTime={item.recordedAt}>{jamaicaTime(item.recordedAt)}</time>
+              </div>
+            </li>)}
+          </ol>
+        </div>
+      </div>
+    </dialog>}
   </div>;
-}
-function History({parcel}: {parcel: Parcel}) {
-  return <details className="history">
-    <summary>Movement history <span>{parcel.history.length} {parcel.history.length === 1 ? "update" : "updates"}</span></summary>
-    <ol>{[...parcel.history].reverse().map((item, i) =>
-      <li key={item.recordedAt + item.status}>
-        <div className={"history-dot " + (i === 0 ? "latest" : "")} aria-hidden="true"/>
-        <div><strong>{item.status}</strong><small>{item.location} · {jamaicaTime(item.recordedAt)}</small></div>
-      </li>
-    )}</ol>
-  </details>;
 }
 function labelImage(qr: string, parcel: Parcel) {
   return new Promise<string>((resolve, reject) => {
@@ -396,7 +413,7 @@ export function App({gateway}: {gateway: ParcelGateway}) {
               {selectedActions}
             </div>
             <>
-              <ParcelSummary parcel={parcel} onLabel={() => showLabel(parcel)}/>
+              <ParcelSummary parcel={parcel} onLabel={() => showLabel(parcel)} showHistory/>
               {feedbackBlock("lookup")}{feedbackBlock("movement")}
               {pending === "Delivered" ? <div className="action-box">
                 <h3>Ready for delivery</h3><p>Capture the recipient’s signature to mark this parcel as delivered.</p>
@@ -411,7 +428,6 @@ export function App({gateway}: {gateway: ParcelGateway}) {
                 {destinationOnly && <p className="field-hint">This step is recorded at the destination branch.</p>}
                 <button type="button" className="primary" disabled={busy} onClick={() => void record()}>{busy ? "Recording…" : "Confirm movement"}</button>
               </div> : <div className="feedback good">Parcel has been delivered.</div>}
-              <History parcel={parcel}/>
             </>
           </section>}
         </div>}
@@ -444,7 +460,6 @@ export function App({gateway}: {gateway: ParcelGateway}) {
                 <SignaturePad key={parcel.trackingNumber} value={draft} disabled={busy} onChange={setDraft} onDrawingChange={setDrawing}/>
                 <button type="submit" className="primary" disabled={busy || drawing || !draft.png || !receiver.trim()}>{busy ? "Confirming…" : "Confirm delivery"}</button>
               </form>}
-            <History parcel={parcel}/>
           </section>}
         </div>}
       </>}
