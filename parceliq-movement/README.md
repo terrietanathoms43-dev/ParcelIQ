@@ -19,9 +19,9 @@ Open the local Vite URL. Camera access requires HTTPS or localhost (on a phone, 
 ## Monday demo sequence
 
 1. Open Register parcel and fill in fictional sender, recipient, phone, branch, and parcel description. Weight is optional. Submit. The returned tracking number is encoded in a real QR, with a human-readable tracking number and branch route.
-2. Print the label or download the QR PNG. On Scan & move, upload the QR image you downloaded. Verify that the exact newly registered parcel is selected.
+2. Print the label or download the complete label PNG (including the QR, route and tracking number). On Scan & move, upload the QR image you downloaded. Verify that the exact newly registered parcel is selected.
 3. Confirm each movement. The UI shows location, status and Jamaica-time history; invalid transitions are rejected. To demonstrate the physical phone camera, display the sample QR on a second device and scan it with the phone.
-4. For a parcel out for delivery, open Proof of delivery. Enter a fictional recipient name and draw a signature on the screen. Try Clear/Undo. Confirm delivery. Check that the signature preview, received-by name and timestamp appear, and that the parcel can't be moved again.
+4. For a parcel out for delivery, open Proof of delivery. Enter a fictional recipient name and draw a signature on the screen. Try Clear/Undo. The draft stays visible if you switch workflow views, but is cleared when you select a different parcel. Confirm delivery. Check that the signature preview, received-by name and timestamp appear, and that the parcel can't be moved again.
 5. Reload: intentionally resets the local demo. Permanent and cross-device data requires Matthew's API.
 
 ## Module and integration
@@ -51,7 +51,7 @@ npm test
 
 Install FFmpeg for the simulated-camera test, or run other tests with `npm test -- --grep-invert "live camera"`. An existing Chrome/Chromium path can be supplied through CHROMIUM_PATH.
 
-Suite checks QR generation and image decoding, live camera frame decoding (synthetic media input), mobile-width layout, invalid input, permission denial, unknown numbers, movement sequence, touch signature capture/clear, proof rendering and rejection of a repeated delivery via UI. A physical phone camera and printed label still need human validation.
+Suite checks QR generation and full-label image decoding, simulated live camera input, permission denial and manual fallback, stale lookups, inline validation, printable labels, movement rules, touch signature capture with undo/clear, same-parcel draft retention and resize, proof rendering, repeated delivery rejection, responsive layouts from 320 to 1440 px, and automated axe-core WCAG A/AA accessibility checks on all four workflow views. A physical phone camera and printed label still need human validation. Automated accessibility testing does not replace a full manual accessibility review.
 
 ## Open confirmations
 
@@ -62,7 +62,7 @@ Suite checks QR generation and image decoding, live camera frame decoding (synth
 ### Recorded verification — December 26, 2026
 
 - TypeScript type-check and Vite production build: passed.
-- Playwright: 4/4 tests passed, including real QR decode from generated PNG, simulated video-camera input, mobile touch capture, invalid input, permission denial, history, and widths 320/390/1280.
+- Playwright: 12/12 tests passed, including actual QR decode from generated full-label PNG, simulated video-camera input, mobile touch capture, validation, permission denial, stale lookup protection, signature-draft retention, history, responsive layouts and automated accessibility checks. Mobile and desktop views also visually reviewed.
 - The separate HTTPS demo is at https://parceliq-movement-demo.vercel.app/. It is unrelated to the team's real production application.
 - Still required: verify the phone's actual camera, print label on real printer, review the Workstreams document, confirm team design tokens and backend contract, integrate and test secure persistence.
 

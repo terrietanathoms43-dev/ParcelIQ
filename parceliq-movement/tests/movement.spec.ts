@@ -1,4 +1,5 @@
 import {test,expect,chromium,type Page} from "@playwright/test";
+import type {AxeResults} from "axe-core";
 import QRCode from "qrcode";
 import {mkdtempSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
@@ -91,4 +92,164 @@ test("mobile layout does not overflow and desktop layout renders",async({page})=
       expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
     }
   }
+});
+
+test("invalid fields show local feedback, focus and preserve other inputs", async ({page}) => {
+  await page.goto("/");
+  await page.getByRole("button",{name:"Register & generate QR"}).click();
+  await expect(page.getByLabel("Sender name")).toBeFocused();
+  await expect(page.getByText("Enter the sender’s name.")).toBeVisible();
+  await page.getByLabel("Sender name").fill("Training shop");
+  await page.getByLabel("Recipient name").fill("Training recipient");
+  await page.getByLabel("Recipient phone").fill("123");
+  await page.getByLabel("Parcel description").fill("Training envelope");
+  await page.getByLabel("Weight (kg)").fill("1.234");
+  await page.getByRole("button",{name:"Register & generate QR"}).click();
+  await expect(page.getByLabel("Recipient phone")).toBeFocused();
+  await expect(page.getByText("Enter a phone number with 7–15 digits.")).toBeVisible();
+  await expect(page.getByText("Enter a weight from 0.01 to 1,000 kg, with up to 2 decimals.")).toBeVisible();
+  await expect(page.getByLabel("Parcel description")).toHaveValue("Training envelope");
+  await page.getByLabel("Recipient phone").fill("876 555 0100");
+  await page.getByLabel("Weight (kg)").fill(".5");
+  await page.getByRole("button",{name:"Register & generate QR"}).click();
+  await expect(page.getByRole("img",{name:/QR code for PIQ-/})).toBeVisible();
+});
+
+test("downloaded full label decodes, print isolates the label, and label can be reopened", async ({page}) => {
+  await page.goto("/");
+  const {number}=await register(page);
+  const link=page.getByRole("link",{name:"Download label PNG"});
+  await expect(link).toBeVisible();
+  const href=await link.getAttribute("href");
+  const fullLabel=Buffer.from(href!.split(",")[1],"base64");
+  await expect(page.getByRole("heading",{name:"Register parcel",exact:true})).toHaveCount(0);
+  // Print CSS removes all other screen content from the printed page.
+  await page.emulateMedia({media:"print"});
+  await expect(page.locator("#print-label")).toBeVisible();
+  await expect(page.locator(".tabs")).toBeHidden();
+  await expect(page.locator(".label-actions")).toBeHidden();
+  await page.emulateMedia({media:"screen"});
+  await page.getByRole("button",{name:"Close",exact:true}).click();
+  await page.getByRole("button",{name:"Last label"}).click();
+  await expect(page.getByRole("img",{name:"QR code for "+number})).toBeVisible();
+  await page.getByRole("button",{name:"Scan / move parcel"}).click();
+  await expect(page.locator(".parcel-summary .tracking")).toHaveText(number);
+  await page.locator('input[type="file"]').setInputFiles({name:"full-label.png",mimeType:"image/png",buffer:fullLabel});
+  await expect(page.locator(".parcel-summary .tracking")).toHaveText(number);
+  await expect(page.getByRole("status")).toContainText("Parcel found");
+});
+
+test("editing lookup clears the selected parcel and invalidates proof draft", async ({page}) => {
+  await page.goto("/");
+  await page.getByRole("button",{name:"Proof of delivery",exact:true}).click();
+  await page.getByRole("button",{name:"Use sample parcel"}).click();
+  await page.getByLabel("Received by").fill("Training receiver");
+  await touchSignature(page);
+  await expect(page.getByRole("button",{name:"Confirm delivery"})).toBeEnabled();
+  await page.getByLabel("Tracking number",{exact:true}).fill("PIQ-OTHER");
+  await expect(page.getByRole("button",{name:"Confirm delivery"})).toHaveCount(0);
+  await expect(page.locator(".parcel-summary")).toHaveCount(0);
+  await page.getByRole("button",{name:"Find parcel",exact:true}).click();
+  await expect(page.getByRole("alert")).toContainText("Parcel not found");
+  await page.getByRole("button",{name:"Use sample parcel"}).click();
+  await expect(page.getByLabel("Received by")).toHaveValue("");
+  await expect(page.getByRole("button",{name:"Confirm delivery"})).toBeDisabled();
+});
+
+test("signature persists visually and safely across tab switches, rotation and undo", async ({page}) => {
+  await page.goto("/");
+  await page.getByRole("button",{name:"Proof of delivery",exact:true}).click();
+  await page.getByRole("button",{name:"Use sample parcel"}).click();
+  await page.getByLabel("Received by").fill("Training Receiver");
+  await touchSignature(page);
+  await expect(page.getByRole("button",{name:"Confirm delivery"})).toBeEnabled();
+  await page.getByRole("button",{name:"Scan & move",exact:true}).click();
+  await page.getByRole("button",{name:"Proof of delivery",exact:true}).click();
+  await expect(page.getByLabel("Received by")).toHaveValue("Training Receiver");
+  const ink = () => page.getByLabel("Recipient signature drawing area").evaluate((c:HTMLCanvasElement)=>{
+    const ctx=c.getContext("2d")!;
+    const pixels=ctx.getImageData(0,0,c.width,c.height).data;
+    for(let i=3;i<pixels.length;i+=4)if(pixels[i]>0)return true;
+    return false;
+  });
+  await expect.poll(ink).toBeTruthy();
+  await page.setViewportSize({width:700,height:420});
+  await expect.poll(ink).toBeTruthy();
+  await expect(page.getByRole("button",{name:"Confirm delivery"})).toBeEnabled();
+  await page.getByRole("button",{name:"Undo",exact:true}).click();
+  await expect(page.getByRole("button",{name:"Confirm delivery"})).toBeDisabled();
+  await expect.poll(ink).toBeFalsy();
+});
+
+test("camera request cancelled by manual lookup cannot replace selection", async ({page}) => {
+  await page.addInitScript(()=>{
+    const original=navigator.mediaDevices.getUserMedia;
+    Object.defineProperty(navigator.mediaDevices,"getUserMedia",{value:async()=>{
+      await new Promise<void>(resolve=>{(window as any).releaseCamera=resolve;});
+      // Simulate a permission error after the operator has used manual lookup.
+      throw new DOMException("denied","NotAllowedError");
+    }});
+  });
+  await page.goto("/");
+  await page.getByRole("button",{name:"Scan & move",exact:true}).click();
+  await page.getByRole("button",{name:"Open camera"}).click();
+  await expect(page.getByRole("button",{name:"Stop camera"})).toBeVisible();
+  await page.getByRole("button",{name:"Use sample parcel"}).click();
+  await expect(page.locator(".parcel-summary .tracking")).toHaveText("PIQ-DEMO-001");
+  await page.evaluate(()=>{(window as any).releaseCamera()});
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.locator(".parcel-summary .tracking")).toHaveText("PIQ-DEMO-001");
+  await expect(page.getByRole("button",{name:"Open camera"})).toBeVisible();
+});
+
+test("invalid QR image can be retried; text QR cannot update parcel", async ({page}) => {
+  await page.goto("/");
+  await page.getByRole("button",{name:"Scan & move",exact:true}).click();
+  const input=page.locator('input[type="file"]');
+  const broken={name:"broken.png",mimeType:"image/png",buffer:Buffer.from("not a PNG")};
+  for(let i=0;i<2;i++){
+    await input.setInputFiles(broken);
+    await expect(page.getByRole("alert")).toContainText("Unable to read this image");
+    await expect(input).toHaveValue("");
+  }
+  const qr=await QRCode.toBuffer("https://example.com/not-a-parcel");
+  await input.setInputFiles({name:"wrong-qr.png",mimeType:"image/png",buffer:qr});
+  await expect(page.getByRole("alert")).toContainText("Enter a valid tracking number");
+  await expect(page.locator(".parcel-summary")).toHaveCount(0);
+});
+
+test("selected parcel details and long content fit at narrow and desktop widths", async ({page}) => {
+  await page.goto("/");
+  await page.getByLabel("Sender name").fill("Training shop");
+  await page.getByLabel("Recipient name").fill("X".repeat(100));
+  await page.getByLabel("Recipient phone").fill("876 555 0100");
+  await page.getByLabel("Parcel description").fill("Y".repeat(250));
+  await page.getByRole("button",{name:"Register & generate QR"}).click();
+  await page.getByRole("button",{name:"Scan / move parcel"}).click();
+  await expect(page.locator(".parcel-summary")).toBeVisible();
+  for(const width of [320,360,390,600,800,1024,1440]){
+    await page.setViewportSize({width,height:800});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  }
+});
+
+test("automated accessibility checks across the four workflow views",async({page})=>{
+  await page.goto("/");
+  const axePath=join(process.cwd(),"node_modules","axe-core","axe.min.js");
+  const audit=async(view:string)=>{
+    await page.addScriptTag({path:axePath});
+    const violations=await page.evaluate(async()=>{
+      const axe=(window as unknown as {axe:{run:(options:unknown)=>Promise<AxeResults>}}).axe;
+      return (await axe.run({runOnly:{type:"tag",values:["wcag2a","wcag2aa","wcag21aa"]}})).violations.map(v=>({id:v.id,targets:v.nodes.map(n=>n.target)}));
+    });
+    expect(violations,view).toEqual([]);
+  };
+  await audit("registration");
+  await register(page);
+  await audit("label");
+  await page.getByRole("button",{name:"Scan & move",exact:true}).click();
+  await page.getByRole("button",{name:"Use sample parcel"}).click();
+  await audit("scan");
+  await page.getByRole("button",{name:"Capture signature"}).click();
+  await audit("delivery");
 });

@@ -18,14 +18,30 @@ export function normalizeTracking(raw: string) {
   if (!/^[A-Z0-9][A-Z0-9-]{3,63}$/.test(value)) throw new Error("Enter a valid tracking number or scan a ParcelIQ label.");
   return value;
 }
+export type RegistrationErrors = Partial<Record<keyof Registration, string>>;
+export function registrationErrors(r: Registration): RegistrationErrors {
+  const errors: RegistrationErrors = {};
+  if (!r.sender.trim()) errors.sender = "Enter the sender’s name.";
+  else if (r.sender.trim().length > 100) errors.sender = "Use 100 characters or fewer.";
+  if (!r.recipient.trim()) errors.recipient = "Enter the recipient’s name.";
+  else if (r.recipient.trim().length > 100) errors.recipient = "Use 100 characters or fewer.";
+  const phone = r.recipientPhone.trim();
+  const digits = phone.replace(/\D/g, "");
+  if (!/^[+\d][\d ()-]{6,24}$/.test(phone) || digits.length < 7 || digits.length > 15)
+    errors.recipientPhone = "Enter a phone number with 7–15 digits.";
+  if (!branches.includes(r.origin)) errors.origin = "Select an origin branch.";
+  if (!branches.includes(r.destination)) errors.destination = "Select a destination branch.";
+  if (!r.description.trim()) errors.description = "Enter a parcel description.";
+  else if (r.description.trim().length > 250) errors.description = "Use 250 characters or fewer.";
+  const weight = r.weight.trim();
+  if (weight && (!/^(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(weight) || !Number.isFinite(Number(weight)) || Number(weight) < .01 || Number(weight) > 1000))
+    errors.weight = "Enter a weight from 0.01 to 1,000 kg, with up to 2 decimals.";
+  return errors;
+}
 export function validateRegistration(r: Registration): Registration {
-  const clean = {...r, sender:r.sender.trim(),recipient:r.recipient.trim(),recipientPhone:r.recipientPhone.trim(),description:r.description.trim(),weight:r.weight.trim()};
-  if (!clean.sender || !clean.recipient || !clean.recipientPhone || !clean.description) throw new Error("Complete all required fields.");
-  if ([clean.sender,clean.recipient].some(v=>v.length>100)||clean.description.length>250) throw new Error("Keep names below 100 characters and descriptions below 250.");
-  if (!/^[+\d][\d ()-]{6,24}$/.test(clean.recipientPhone)||clean.recipientPhone.replace(/\D/g,"").length<7) throw new Error("Enter a valid recipient phone number.");
-  if (!branches.includes(clean.origin)||!branches.includes(clean.destination)) throw new Error("Select a valid branch.");
-  if (clean.weight && (!Number.isFinite(Number(clean.weight)) || Number(clean.weight)<=0 || Number(clean.weight)>1000)) throw new Error("Weight must be greater than 0 and at most 1,000 kg.");
-  return clean;
+  const errors = registrationErrors(r);
+  if (Object.keys(errors).length) throw new Error(Object.values(errors)[0]);
+  return {...r, sender:r.sender.trim(), recipient:r.recipient.trim(), recipientPhone:r.recipientPhone.trim(), description:r.description.trim(), weight:r.weight.trim()};
 }
 export interface ParcelGateway {
   register(input: Registration): Promise<Parcel>;
@@ -48,7 +64,7 @@ export class DemoParcelGateway implements ParcelGateway {
   async register(input: Registration) {
     const r=validateRegistration(input);
     let trackingNumber:string;
-    do { trackingNumber="PIQ-"+crypto.randomUUID().replace(/-/g,"").slice(0,12).toUpperCase(); } while(this.parcels.has(trackingNumber));
+    do { trackingNumber="PIQ-"+Array.from(crypto.getRandomValues(new Uint8Array(6)), n => n.toString(16).padStart(2, "0")).join("").toUpperCase(); } while(this.parcels.has(trackingNumber));
     const p:Parcel={...r,trackingNumber,history:[this.stamp("Registered",r.origin)]};
     this.parcels.set(trackingNumber,p);return structuredClone(p);
   }
