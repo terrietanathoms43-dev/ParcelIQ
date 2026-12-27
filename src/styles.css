@@ -287,3 +287,14 @@ body:has(.scan-dialog[open]) { overflow: hidden; }
   .page-heading { margin-bottom:19px; }
   .label-workspace { padding-top:23px; }
 }
+
+/* Keep confirmation visible above the mobile navigation at typical phone heights. */
+@media (max-width: 600px) {
+  .workspace.tab-delivery.selected-workspace { padding-top: 18px; }
+  .workspace.tab-delivery.selected-workspace .page-heading p { display: none; }
+  .delivery-layout.has-parcel .parcel-summary { padding: 11px; margin-bottom: 11px; }
+  .delivery-layout.has-parcel .summary-details { margin: 7px 0; }
+  .delivery-form { gap: 8px; }
+  .delivery-form .signature-surface { height: 140px; min-height: 140px; aspect-ratio: auto; }
+  .delivery-form .pad-actions { margin-top: 0; }
+}
