@@ -33,7 +33,9 @@ test("register, generate and decode actual QR, record movements, sign and confir
   const {number,qr}=await register(page);
   await expect(page.getByText(number,{exact:true})).toBeVisible();
   await page.getByRole("button",{name:"Scan & move",exact:true}).click();
-  await expect(page.locator('input[type="file"]')).toBeHidden();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await page.getByRole("button",{name:"Scan QR code"}).click();
+  await expect(page.getByRole("dialog",{name:"Scan parcel QR"})).toBeVisible();
   await page.locator('input[type="file"]').setInputFiles({name:"label.png",mimeType:"image/png",buffer:qr});
   await expect(page.getByRole("status")).toContainText("Parcel found");
   await expect(page.locator(".parcel-summary .tracking")).toHaveText(number);
@@ -59,7 +61,10 @@ test("required fields, unknown code, permission denial and manual fallback",asyn
   await page.addInitScript(()=>Object.defineProperty(navigator.mediaDevices,"getUserMedia",{value: async()=>{throw new DOMException("denied","NotAllowedError")}}));
   await page.goto("/");await page.getByRole("button",{name:"Register & generate QR"}).click();await expect(page.locator("#print-label")).toHaveCount(0);
   await page.getByRole("button",{name:"Scan & move",exact:true}).click();
-  await page.getByRole("button",{name:"Open camera"}).click();await expect(page.getByRole("alert")).toContainText("Camera permission was denied");
+  await page.getByRole("button",{name:"Scan QR code"}).click();await expect(page.getByRole("alert")).toContainText("Camera permission was denied");
+  await page.getByRole("button",{name:"Enter tracking number instead"}).click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(page.getByLabel("Tracking number",{exact:true})).toBeFocused();
   await page.getByLabel("Tracking number",{exact:true}).fill("PIQ-NOT-FOUND");
   await page.getByRole("button",{name:"Find parcel",exact:true}).click();await expect(page.getByRole("alert")).toContainText("Parcel not found");
   await page.getByRole("button",{name:"Use sample parcel"}).click();await expect(page.locator(".parcel-summary .status")).toHaveText("Out for delivery");
@@ -77,9 +82,9 @@ test("live camera pipeline decodes QR from simulated camera frames",async()=>{
     const context=await browser.newContext({permissions:["camera"],viewport:{width:390,height:844},isMobile:true,hasTouch:true});
     const page=await context.newPage();await page.goto("http://127.0.0.1:4173");
     await page.getByRole("button",{name:"Scan & move",exact:true}).click();
-    await page.getByRole("button",{name:"Open camera"}).click();
+    await page.getByRole("button",{name:"Scan QR code"}).click();
     await expect(page.locator(".parcel-summary .tracking")).toHaveText("PIQ-DEMO-001",{timeout:15000});
-    await expect(page.getByRole("button",{name:"Open camera"})).toBeVisible();
+    await expect(page.getByRole("button",{name:"Scan QR code"})).toBeVisible();
     await expect(page.locator("video").evaluate((v:HTMLVideoElement)=>v.srcObject===null)).resolves.toBe(true);
   }finally{await browser.close();rmSync(dir,{recursive:true,force:true})}
 });
@@ -134,6 +139,7 @@ test("downloaded full label decodes, print isolates the label, and label can be 
   await expect(page.getByRole("img",{name:"QR code for "+number})).toBeVisible();
   await page.getByRole("button",{name:"Scan / move parcel"}).click();
   await expect(page.locator(".parcel-summary .tracking")).toHaveText(number);
+  await page.getByRole("button",{name:"Scan QR code"}).click();
   await page.locator('input[type="file"]').setInputFiles({name:"full-label.png",mimeType:"image/png",buffer:fullLabel});
   await expect(page.locator(".parcel-summary .tracking")).toHaveText(number);
   await expect(page.getByRole("status")).toContainText("Parcel found");
@@ -192,19 +198,21 @@ test("camera request cancelled by manual lookup cannot replace selection", async
   });
   await page.goto("/");
   await page.getByRole("button",{name:"Scan & move",exact:true}).click();
-  await page.getByRole("button",{name:"Open camera"}).click();
-  await expect(page.getByRole("button",{name:"Stop camera"})).toBeVisible();
+  await page.getByRole("button",{name:"Scan QR code"}).click();
+  await expect(page.getByText("Opening camera…")).toBeVisible();
+  await page.getByRole("button",{name:"Close QR scanner"}).click();
   await page.getByRole("button",{name:"Use sample parcel"}).click();
   await expect(page.locator(".parcel-summary .tracking")).toHaveText("PIQ-DEMO-001");
   await page.evaluate(()=>{(window as any).releaseCamera()});
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(page.locator(".parcel-summary .tracking")).toHaveText("PIQ-DEMO-001");
-  await expect(page.getByRole("button",{name:"Open camera"})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Scan QR code"})).toBeVisible();
 });
 
 test("invalid QR image can be retried; text QR cannot update parcel", async ({page}) => {
   await page.goto("/");
   await page.getByRole("button",{name:"Scan & move",exact:true}).click();
+  await page.getByRole("button",{name:"Scan QR code"}).click();
   const input=page.locator('input[type="file"]');
   const broken={name:"broken.png",mimeType:"image/png",buffer:Buffer.from("not a PNG")};
   for(let i=0;i<2;i++){
@@ -252,4 +260,65 @@ test("automated accessibility checks across the four workflow views",async({page
   await audit("scan");
   await page.getByRole("button",{name:"Capture signature"}).click();
   await audit("delivery");
+  await page.getByRole("button",{name:"Scan QR code"}).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await audit("scanner");
+});
+
+test("compact scan icon opens a full-screen dialog and preserves a selected parcel and signature on cancel",async({page})=>{
+  await page.addInitScript(()=>Object.defineProperty(navigator.mediaDevices,"getUserMedia",{value:()=>new Promise(()=>{})}));
+  await page.goto("/");
+  await page.getByRole("button",{name:"Proof of delivery",exact:true}).click();
+  await page.getByRole("button",{name:"Use sample parcel"}).click();
+  await page.getByLabel("Received by").fill("Demo receiver");
+  await touchSignature(page);
+  const scanButton=page.getByRole("button",{name:"Scan QR code"});
+  const dialog=page.getByRole("dialog",{name:"Scan parcel QR"});
+  await expect(dialog).toBeHidden();
+  await scanButton.click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("button",{name:"Close QR scanner"})).toBeFocused();
+  const bounds=await dialog.boundingBox();
+  expect(bounds).toMatchObject({x:0,y:0,width:390,height:844});
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(scanButton).toBeFocused();
+  await expect(page.getByLabel("Received by")).toHaveValue("Demo receiver");
+  await expect(page.getByRole("button",{name:"Confirm delivery"})).toBeEnabled();
+  for (const [width,height] of [[320,568],[844,390],[1366,900]]){
+    await page.setViewportSize({width,height});
+    await scanButton.click();
+    await expect(dialog).toBeVisible();
+    expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBeTruthy();
+    await dialog.getByRole("button",{name:"Close QR scanner"}).click();
+  }
+});
+
+test("scanner handles torch capability and stops all camera tracks on close",async({page})=>{
+  await page.addInitScript(()=>{
+    Object.defineProperty(navigator.mediaDevices,"getUserMedia",{value:async()=>{
+      const c=document.createElement("canvas");c.width=320;c.height=240;
+      const ctx=c.getContext("2d")!;ctx.fillStyle="#777";ctx.fillRect(0,0,320,240);
+      const media=c.captureStream(15);const tr=media.getVideoTracks()[0];
+      Object.defineProperty(tr,"getCapabilities",{value:()=>({torch:true})});
+      Object.defineProperty(tr,"applyConstraints",{value:async(c:any)=>{(window as any).changedTorch=c.advanced[0].torch}});
+      (window as any).track=tr;(window as any).drawFrame=setInterval(()=>ctx.fillRect(0,0,320,240),100);
+      return media;
+    }});
+  });
+  await page.goto("/");
+  await page.getByRole("button",{name:"Scan & move",exact:true}).click();
+  await page.getByRole("button",{name:"Scan QR code"}).click();
+  await expect(page.getByText("Looking for a QR code")).toBeVisible();
+  const torch=page.getByRole("button",{name:"Flashlight"});
+  await expect(torch).toBeEnabled();
+  await torch.click();
+  await expect(torch).toHaveAttribute("aria-pressed","true");
+  expect(await page.evaluate(()=>(window as any).changedTorch)).toBe(true);
+  await torch.click();
+  await expect(torch).toHaveAttribute("aria-pressed","false");
+  expect(await page.evaluate(()=>(window as any).changedTorch)).toBe(false);
+  await page.getByRole("button",{name:"Close QR scanner"}).click();
+  expect(await page.evaluate(()=>(window as any).track.readyState)).toBe("ended");
+  await expect(page.getByRole("dialog")).toBeHidden();
 });

@@ -4,7 +4,7 @@ import {
   branches, currentStatus, nextStatus, jamaicaTime, normalizeTracking, registrationErrors,
   type Branch, type Parcel, type ParcelGateway, type Registration, type RegistrationErrors
 } from "./domain";
-import {Scanner, type ScannerHandle} from "./Scanner";
+import {Scanner, ScanIcon, type ScannerHandle} from "./Scanner";
 import {SignaturePad, emptySignature, type SignatureDraft} from "./SignaturePad";
 
 type Tab = "register" | "scan" | "delivery";
@@ -278,9 +278,12 @@ export function App({gateway}: {gateway: ParcelGateway}) {
   const lookupForm = <form className="lookup" onSubmit={e => {e.preventDefault(); void lookup(query);}}>
     <label htmlFor="tracking-search">Tracking number</label>
     <div className="input-row">
-      <input id="tracking-search" value={query} onChange={e => changeQuery(e.target.value)}
-        placeholder="Enter tracking number" autoCapitalize="characters" autoComplete="off" spellCheck={false}
-        maxLength={64} required disabled={busy}/>
+      <div className="tracking-input">
+        <input id="tracking-search" value={query} onChange={e => changeQuery(e.target.value)}
+          placeholder="Tracking number" autoCapitalize="characters" autoComplete="off" spellCheck={false}
+          maxLength={64} required disabled={busy}/>
+        <button type="button" className="scan-trigger" title="Scan QR code" aria-label="Scan QR code" onClick={() => scanner.current?.open()} disabled={busy}><ScanIcon/></button>
+      </div>
       <button className="primary" disabled={busy}>{busy ? "Please wait…" : "Find parcel"}</button>
     </div>
     <div className="sample">
@@ -346,11 +349,7 @@ export function App({gateway}: {gateway: ParcelGateway}) {
         {tab === "scan" && <div className={"two-columns scan-layout" + (parcel ? " has-parcel" : "")}>
           <section className="card find-card" aria-labelledby="scan-heading">
             <div className="card-heading"><div><h2 id="scan-heading" tabIndex={-1}>Scan parcel</h2><p>Scan a QR label or look up the tracking number.</p></div></div>
-            <Scanner ref={scanner} disabled={busy} onStart={() => {clearSelection(); setQuery(""); clearFeedback();}}
-              onResult={v => void lookup(v, "scan")} onError={text => text ? fail("lookup", text) : clearFeedback()}/>
-            {feedbackBlock("lookup")}
-            <div className="separator"/>
-            {lookupForm}
+            {lookupForm}{feedbackBlock("lookup")}
           </section>
           <section className="card action-card" aria-labelledby="movement-heading">
             <div className="card-heading">
@@ -411,6 +410,8 @@ export function App({gateway}: {gateway: ParcelGateway}) {
           </section>
         </div>}
       </>}
+      {(tab === "scan" || tab === "delivery") && !label && <Scanner ref={scanner} disabled={busy}
+        onStart={clearFeedback} onResult={v => void lookup(v, tab)} onManual={() => focus("tracking-search")}/>}
     </main>
   </div>;
 }
