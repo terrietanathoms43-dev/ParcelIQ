@@ -13,7 +13,7 @@ type FeedbackValue = {area: Area; type: "error" | "good"; text: string} | null;
 const empty: Registration = {sender: "", recipient: "", recipientPhone: "", origin: "Kingston", destination: "Montego Bay", description: "", weight: ""};
 const errorMessage = (err: unknown) => err instanceof Error ? err.message : "An unexpected error occurred. Try again.";
 
-function UiIcon({name, size = 22}: {name: "register" | "scan" | "delivery" | "arrow" | "back" | "copy" | "print" | "download" | "check" | "package" | "history" | "close"; size?: number}) {
+function UiIcon({name, size = 22}: {name: "register" | "scan" | "delivery" | "arrow" | "back" | "copy" | "print" | "download" | "check" | "package" | "history" | "close" | "chevron"; size?: number}) {
   if (name === "scan") return <ScanIcon size={size}/>;
   const path = {
     register: <><path d="M12 3 3.5 7.5v9L12 21l8.5-4.5v-9L12 3zM3.5 7.5 12 12l8.5-4.5M12 12v9"/><path d="M7.8 5.3l8.5 4.4"/></>,
@@ -26,7 +26,8 @@ function UiIcon({name, size = 22}: {name: "register" | "scan" | "delivery" | "ar
     download: <path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/>,
     check: <path d="m5 12 4 4 10-10"/>,
     history: <><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></>,
-    close: <path d="m6 6 12 12M18 6 6 18"/>
+    close: <path d="m6 6 12 12M18 6 6 18"/>,
+    chevron: <path d="m9 6 6 6-6 6"/>
   }[name];
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{path}</svg>;
 }
@@ -56,13 +57,15 @@ function ParcelSummary({parcel, onLabel, showHistory = false}: {parcel: Parcel; 
       <div><dt>Recipient</dt><dd>{parcel.recipient}</dd></div>
       <div><dt>Contents</dt><dd>{parcel.description}</dd></div>
     </dl>
-    <div className={"summary-footer" + (showHistory ? " with-history" : "")}>
+    <div className="summary-footer">
       <div className="route"><span>{parcel.origin}</span><UiIcon name="arrow" size={15}/><span>{parcel.destination}</span></div>
       <div className="summary-tools">
         <button type="button" className="link label-link" onClick={onLabel} aria-label="View QR label"><ScanIcon size={17}/> QR label</button>
-        {showHistory && <button type="button" className="link label-link" onClick={() => historyDialog.current?.showModal()} aria-label="View movement history" aria-haspopup="dialog"><UiIcon name="history" size={17}/> History</button>}
       </div>
     </div>
+    {showHistory && <button type="button" className="history-open" onClick={() => historyDialog.current?.showModal()} aria-label="View movement history" aria-haspopup="dialog">
+      <UiIcon name="history" size={20}/><span>Movement history</span><small>{parcel.history.length} {parcel.history.length === 1 ? "update" : "updates"}</small><UiIcon name="chevron" size={18}/>
+    </button>}
     {showHistory && <dialog ref={historyDialog} className="movement-history-dialog" aria-labelledby="movement-history-title">
       <div className="history-panel">
         <header className="history-header">
@@ -83,6 +86,18 @@ function ParcelSummary({parcel, onLabel, showHistory = false}: {parcel: Parcel; 
         </div>
       </div>
     </dialog>}
+  </div>;
+}
+function DeliveryParcelSummary({parcel}: {parcel: Parcel}) {
+  return <div className="parcel-summary delivery-parcel-summary">
+    <div className="summary-top">
+      <div><span className="eyebrow">Tracking number</span><strong className="tracking">{parcel.trackingNumber}</strong></div>
+      <Status parcel={parcel}/>
+    </div>
+    <dl className="summary-details">
+      <div><dt>Recipient</dt><dd>{parcel.recipient}</dd></div>
+      <div><dt>Destination branch</dt><dd>{parcel.destination}</dd></div>
+    </dl>
   </div>;
 }
 function labelImage(qr: string, parcel: Parcel) {
@@ -190,6 +205,8 @@ export function App({gateway}: {gateway: ParcelGateway}) {
   const [focusRequest, setFocusRequest] = useState<{id: string} | null>(null);
   const scanner = useRef<ScannerHandle>(null);
   const lock = useRef(false);
+  const discardDialog = useRef<HTMLDialogElement>(null);
+  const afterDiscard = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     if (!focusRequest) return;
@@ -215,6 +232,24 @@ export function App({gateway}: {gateway: ParcelGateway}) {
     setBranch(next === "At destination branch" || next === "Out for delivery" ? p.destination : p.history.at(-1)!.location);
     setReceiver(""); setDraft(emptySignature); setDrawing(false);
   };
+  const hasDeliveryDraft = !!parcel && currentStatus(parcel) === "Out for delivery" && (receiver.trim() !== "" || draft.strokes.length > 0 || drawing);
+  function protectDraft(action: () => void) {
+    if (lock.current) return;
+    if (!hasDeliveryDraft) { action(); return; }
+    afterDiscard.current = action;
+    if (discardDialog.current && !discardDialog.current.open) discardDialog.current.showModal();
+  }
+  function keepDraft() {
+    afterDiscard.current = null;
+    discardDialog.current?.close();
+  }
+  function discardDraft() {
+    const action = afterDiscard.current;
+    afterDiscard.current = null;
+    discardDialog.current?.close();
+    setReceiver(""); setDraft(emptySignature); setDrawing(false);
+    action?.();
+  }
   const chooseTab = (t: Tab, focusHeading = true) => {
     if (lock.current) return;
     scanner.current?.stop(); setTab(t); setLabel(null); clearFeedback(); setDrawing(false);
@@ -227,8 +262,13 @@ export function App({gateway}: {gateway: ParcelGateway}) {
   }
   function changeQuery(value: string) {
     scanner.current?.stop();
-    setQuery(value); clearFeedback();
-    if (parcel && value.trim().toUpperCase() !== parcel.trackingNumber) clearSelection();
+    const changesParcel = parcel && value.trim().toUpperCase() !== parcel.trackingNumber;
+    const update = () => {
+      setQuery(value); clearFeedback();
+      if (changesParcel) clearSelection();
+    };
+    if (changesParcel) protectDraft(update);
+    else update();
   }
   async function process(area: Area, fn: () => Promise<void>) {
     if (lock.current) return;
@@ -255,15 +295,15 @@ export function App({gateway}: {gateway: ParcelGateway}) {
       setRegistrationStep(contactFields.includes(first) ? 1 : 2);
       focus("registration-" + first); return;
     }
-    await process("register", async () => {
+    protectDraft(() => void process("register", async () => {
       const p = await gateway.register(registration);
       selectParcel(p); setLastRegistered(p); setLabel(p); setRegistration(empty); setRegistrationStep(1);
       good("label", "Parcel registered. Your QR label is ready."); focus("label-heading");
-    });
+    }));
   }
   async function lookup(raw: string, destinationTab: Tab = tab) {
     scanner.current?.stop();
-    await process("lookup", async () => {
+    protectDraft(() => void process("lookup", async () => {
       clearSelection();
       setQuery(raw.trim());
       const number = normalizeTracking(raw);
@@ -272,8 +312,8 @@ export function App({gateway}: {gateway: ParcelGateway}) {
       if (!found) throw new Error("Parcel not found. Check the number or scan another label.");
       selectParcel(found);
       good("lookup", "Parcel found.");
-      focus(destinationTab === "delivery" ? "delivery-heading" : "movement-heading");
-    });
+      focus(destinationTab === "delivery" ? "delivery-page-heading" : "movement-heading");
+    }));
   }
   async function record() {
     if (!parcel) return;
@@ -306,7 +346,8 @@ export function App({gateway}: {gateway: ParcelGateway}) {
     void lookup(p.trackingNumber, "scan");
   }
   function resetLookup() {
-    scanner.current?.stop(); setQuery(""); clearSelection(); clearFeedback(); focus("tracking-search");
+    scanner.current?.stop();
+    protectDraft(() => {setQuery(""); clearSelection(); clearFeedback(); focus("tracking-search");});
   }
   const feedbackBlock = (area: Area) => <div className="feedback-slot" id={area+"-feedback"} tabIndex={-1}><Feedback value={feedback} area={area}/></div>;
   const fieldProps = (name: keyof Registration) => ({
@@ -358,6 +399,7 @@ export function App({gateway}: {gateway: ParcelGateway}) {
     <main className={"workspace " + (label ? "label-workspace" : "tab-"+tab+(parcel?" selected-workspace":""))}>
       {!label && <div className="page-heading">
         <div><h1 id={pageHeadingId} tabIndex={-1}>{pageTitle}</h1><p>{tab === "register" ? "Create a parcel and its QR label." : tab === "scan" ? "Find a parcel and update its movement." : "Capture a signature and confirm delivery."}</p></div>
+        {tab === "delivery" && parcel && !parcel.proof && <button className="link delivery-back" type="button" onClick={resetLookup} disabled={busy} aria-label="Back to delivery search"><UiIcon name="back" size={18}/> Back</button>}
         {tab === "register" && lastRegistered && <button className="link last-label" type="button" onClick={() => showLabel(lastRegistered)} disabled={busy}>Last label</button>}
       </div>}
 
@@ -414,7 +456,7 @@ export function App({gateway}: {gateway: ParcelGateway}) {
             </div>
             <>
               <ParcelSummary parcel={parcel} onLabel={() => showLabel(parcel)} showHistory/>
-              {feedbackBlock("lookup")}{feedbackBlock("movement")}
+              <div className="sr-only">{feedbackBlock("lookup")}</div>{feedbackBlock("movement")}
               {pending === "Delivered" ? <div className="action-box">
                 <h3>Ready for delivery</h3><p>Capture the recipient’s signature to mark this parcel as delivered.</p>
                 <button type="button" className="primary" onClick={() => chooseTab("delivery", true)}>Capture signature</button>
@@ -433,21 +475,19 @@ export function App({gateway}: {gateway: ParcelGateway}) {
         </div>}
 
         {tab === "delivery" && <div className={"two-columns delivery-layout" + (parcel ? " has-parcel" : "")}>
-          <section className="card find-card" aria-labelledby="locate-heading">
+          {!parcel && <section className="card find-card" aria-labelledby="locate-heading">
             <div className="card-heading"><div><h2 id="locate-heading">Find a parcel</h2><p>Enter the number or tap the QR icon.</p></div></div>
-            {lookupForm}{!parcel && feedbackBlock("lookup")}
-          </section>
-          {parcel && <section className="card action-card" aria-labelledby="delivery-heading">
-            <div className="card-heading">
-              <div><h2 id="delivery-heading" tabIndex={-1}>Delivery signature</h2></div>
-              {selectedActions}
-            </div>
-            <ParcelSummary parcel={parcel} onLabel={() => showLabel(parcel)}/>
-            {feedbackBlock("lookup")}{feedbackBlock("delivery")}
+            {lookupForm}{feedbackBlock("lookup")}
+          </section>}
+          {parcel && <section className="card action-card delivery-action-card" aria-labelledby="delivery-page-heading">
+            <DeliveryParcelSummary parcel={parcel}/>
+            <div className="sr-only">{feedbackBlock("lookup")}</div>
+            {feedbackBlock("delivery")}
             {parcel.proof ? <div className="receipt">
                 <div className="receipt-confirmation"><span aria-hidden="true">✓</span><strong>Delivery confirmed</strong></div>
                 <dl className="receipt-details"><div><dt>Received by</dt><dd>{parcel.proof.receivedBy}</dd></div><div><dt>Received at</dt><dd>{jamaicaTime(parcel.proof.receivedAt)}</dd></div></dl>
                 <img className="saved-signature" src={parcel.proof.signaturePng} alt="Captured delivery signature"/>
+                <button type="button" className="primary" onClick={resetLookup} disabled={busy}>Done</button>
               </div>
               : currentStatus(parcel) !== "Out for delivery" ? <div className="empty-state">
                 <strong>Not ready for delivery</strong><p>Record parcel movements until the status is Out for delivery.</p>
@@ -456,15 +496,25 @@ export function App({gateway}: {gateway: ParcelGateway}) {
               : <form className="form delivery-form" onSubmit={deliver} aria-busy={busy}>
                 <label htmlFor="received-by">Received by <span aria-hidden="true">*</span></label>
                 <input id="received-by" required maxLength={100} value={receiver} onChange={e => setReceiver(e.target.value)} placeholder="Recipient's full name" disabled={busy} autoComplete="off"/>
-                <div className="signature-label">Signature <span aria-hidden="true">*</span></div>
+                <div className="signature-label">Recipient signature <span aria-hidden="true">*</span></div>
                 <SignaturePad key={parcel.trackingNumber} value={draft} disabled={busy} onChange={setDraft} onDrawingChange={setDrawing}/>
                 <button type="submit" className="primary" disabled={busy || drawing || !draft.png || !receiver.trim()}>{busy ? "Confirming…" : "Confirm delivery"}</button>
               </form>}
           </section>}
         </div>}
       </>}
-      {(tab === "scan" || tab === "delivery") && !label && <Scanner ref={scanner} disabled={busy}
+      {(tab === "scan" || (tab === "delivery" && !parcel)) && !label && <Scanner ref={scanner} disabled={busy}
         onStart={clearFeedback} onResult={v => void lookup(v, tab)} onManual={() => {if (parcel) resetLookup(); else focus("tracking-search");}}/>}
+      <dialog ref={discardDialog} className="discard-dialog" aria-labelledby="discard-title" onCancel={() => {afterDiscard.current = null;}}>
+        <div className="discard-content">
+          <h2 id="discard-title">Discard delivery draft?</h2>
+          <p>The recipient name and signature you entered have not been saved. Keep signing, or discard them before selecting another parcel.</p>
+          <div className="discard-actions">
+            <button type="button" className="secondary" onClick={keepDraft}>Keep signing</button>
+            <button type="button" className="discard-confirm" onClick={discardDraft}>Discard draft</button>
+          </div>
+        </div>
+      </dialog>
     </main>
   </div>;
 }

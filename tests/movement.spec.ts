@@ -159,17 +159,32 @@ test("downloaded full label decodes, print isolates the label, and label can be 
   await expect(page.getByRole("status")).toContainText("Parcel found");
 });
 
-test("editing desktop lookup clears the selected parcel and invalidates proof draft", async ({page}) => {
+test("focused desktop signing hides search and protects an unfinished signature", async ({page}) => {
   await page.setViewportSize({width:1100,height:900});
   await page.goto("/");
   await page.getByRole("button",{name:"Proof of delivery",exact:true}).click();
   await findTestParcel(page);
+  await expect(page.getByLabel("Tracking number",{exact:true})).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"Find another"})).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"Scan QR code"})).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"View QR label"})).toHaveCount(0);
   await page.getByLabel("Received by").fill("Training receiver");
   await touchSignature(page);
   await expect(page.getByRole("button",{name:"Confirm delivery"})).toBeEnabled();
-  await page.getByLabel("Tracking number",{exact:true}).fill("PIQ-OTHER");
+  const back = page.getByRole("button",{name:"Back to delivery search"});
+  const dialog = page.getByRole("dialog",{name:"Discard delivery draft?"});
+  await back.click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button",{name:"Keep signing"}).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByLabel("Received by")).toHaveValue("Training receiver");
+  await expect(page.getByRole("button",{name:"Confirm delivery"})).toBeEnabled();
+  await back.click();
+  await dialog.getByRole("button",{name:"Discard draft"}).click();
   await expect(page.getByRole("button",{name:"Confirm delivery"})).toHaveCount(0);
   await expect(page.locator(".parcel-summary")).toHaveCount(0);
+  await expect(page.getByLabel("Tracking number",{exact:true})).toBeFocused();
+  await page.getByLabel("Tracking number",{exact:true}).fill("PIQ-OTHER");
   await page.getByRole("button",{name:"Find parcel",exact:true}).click();
   await expect(page.getByRole("alert")).toContainText("Parcel not found");
   await findTestParcel(page);
@@ -280,18 +295,23 @@ test("automated accessibility checks across the four workflow views",async({page
   await page.getByRole("button",{name:"Close movement history"}).click();
   await page.getByRole("button",{name:"Capture signature"}).click();
   await audit("delivery");
+  await page.getByLabel("Received by").fill("Training receiver");
+  await page.getByRole("button",{name:"Back to delivery search"}).click();
+  await audit("discard draft dialog");
+  await page.getByRole("button",{name:"Discard draft"}).click();
   await page.getByRole("button",{name:"Scan QR code"}).click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await audit("scanner");
 });
 
-test("compact scan icon opens a full-screen dialog and preserves a selected parcel and signature on cancel",async({page})=>{
+test("compact scan icon on movement opens a full-screen dialog and keeps an existing delivery draft on cancel",async({page})=>{
   await page.addInitScript(()=>Object.defineProperty(navigator.mediaDevices,"getUserMedia",{value:()=>new Promise(()=>{})}));
   await page.goto("/");
   await page.getByRole("button",{name:"Proof of delivery",exact:true}).click();
   await findTestParcel(page);
   await page.getByLabel("Received by").fill("Demo receiver");
   await touchSignature(page);
+  await page.getByRole("button",{name:"Scan & move",exact:true}).click();
   const scanButton=page.getByRole("button",{name:"Scan QR code"});
   const dialog=page.getByRole("dialog",{name:"Scan parcel QR"});
   await expect(dialog).toBeHidden();
@@ -303,8 +323,10 @@ test("compact scan icon opens a full-screen dialog and preserves a selected parc
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   await expect(scanButton).toBeFocused();
+  await page.getByRole("button",{name:"Proof of delivery",exact:true}).click();
   await expect(page.getByLabel("Received by")).toHaveValue("Demo receiver");
   await expect(page.getByRole("button",{name:"Confirm delivery"})).toBeEnabled();
+  await page.getByRole("button",{name:"Scan & move",exact:true}).click();
   for (const [width,height] of [[320,568],[844,390],[1366,900]]){
     await page.setViewportSize({width,height});
     await scanButton.click();
@@ -397,10 +419,14 @@ test("mobile keeps history in its own dialog and entirely off the signing screen
   await page.getByRole("button",{name:"Capture signature"}).click();
   await expect(page.getByRole("button",{name:"View movement history"})).toHaveCount(0);
   await expect(page.locator(".movement-history-dialog")).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"Find another"})).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"Scan QR code"})).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"View QR label"})).toHaveCount(0);
   await page.getByLabel("Received by").fill("Demo recipient");
   await touchSignature(page);
   await expect(page.getByRole("button",{name:"Confirm delivery"})).toBeEnabled();
-  await page.getByRole("button",{name:"Find another"}).click();
+  await page.getByRole("button",{name:"Back to delivery search"}).click();
+  await page.getByRole("button",{name:"Discard draft"}).click();
   await expect(page.getByLabel("Tracking number",{exact:true})).toBeFocused();
   await expect(page.locator(".parcel-summary")).toHaveCount(0);
   await findTestParcel(page);
@@ -432,4 +458,31 @@ test("production UI contains no sample records or demo tools, with clear backend
   await submit.click();
   await expect(page.getByRole("alert")).toContainText("unexpected response");
   await expect(page.locator(".parcel-summary")).toHaveCount(0);
+});
+
+
+test("changing parcels from another tab cannot silently discard an unfinished signature", async ({page}) => {
+  await page.goto("/");
+  await page.getByRole("button",{name:"Proof of delivery",exact:true}).click();
+  await findTestParcel(page);
+  await page.getByLabel("Received by").fill("Original recipient");
+  await touchSignature(page);
+  await page.getByRole("button",{name:"Scan & move",exact:true}).click();
+  await page.getByRole("button",{name:"Find another"}).click();
+  const dialog = page.getByRole("dialog",{name:"Discard delivery draft?"});
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(page.locator(".parcel-summary .tracking")).toHaveText("PIQ-TEST-001");
+  await page.getByRole("button",{name:"Proof of delivery",exact:true}).click();
+  await expect(page.getByLabel("Received by")).toHaveValue("Original recipient");
+  await expect(page.getByRole("button",{name:"Confirm delivery"})).toBeEnabled();
+  await page.getByRole("button",{name:"Scan & move",exact:true}).click();
+  await page.getByRole("button",{name:"Find another"}).click();
+  await dialog.getByRole("button",{name:"Discard draft"}).click();
+  await expect(page.getByLabel("Tracking number",{exact:true})).toBeFocused();
+  await findTestParcel(page);
+  await page.getByRole("button",{name:"Capture signature"}).click();
+  await expect(page.getByLabel("Received by")).toHaveValue("");
+  await expect(page.getByRole("button",{name:"Confirm delivery"})).toBeDisabled();
 });
