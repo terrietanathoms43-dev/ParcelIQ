@@ -368,6 +368,7 @@ test("scanner handles torch capability and stops all camera tracks on close",asy
 test("two-step registration preserves draft on Back and tab switching and keeps next action visible", async({page})=>{
   await page.goto("/");
   await expect(page.getByText("Step 1 of 2",{exact:true})).toBeVisible();
+  await expect(page.getByRole("heading",{name:"Contact details",exact:true})).toBeVisible();
   await expect(page.getByLabel("Parcel description")).toHaveCount(0);
   const next=page.getByRole("button",{name:"Continue",exact:true});
   await expect(next).toBeVisible();
@@ -377,6 +378,7 @@ test("two-step registration preserves draft on Back and tab switching and keeps 
   await page.getByLabel("Recipient phone").fill("876 555 1234");
   await next.click();
   await expect(page.getByText("Step 2 of 2",{exact:true})).toBeVisible();
+  await expect(page.getByRole("heading",{name:"Shipment details",exact:true})).toBeVisible();
   await page.getByLabel("Parcel description").fill("Training parcel");
   await page.getByLabel("Weight (kg)").fill("2.5");
   await page.getByRole("button",{name:"Back",exact:true}).click();
@@ -391,6 +393,7 @@ test("two-step registration preserves draft on Back and tab switching and keeps 
   await expect(page.getByRole("img",{name:/QR code for PIQ-/})).toBeVisible();
   await page.getByRole("button",{name:"Close",exact:true}).click();
   await expect(page.getByText("Step 1 of 2",{exact:true})).toBeVisible();
+  await expect(page.getByRole("heading",{name:"Contact details",exact:true})).toBeVisible();
   await expect(page.getByLabel("Sender name")).toHaveValue("");
 });
 

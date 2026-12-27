@@ -20,7 +20,7 @@ Set `VITE_PARCEL_API_URL` to the agreed HTTPS API base URL if it is not at the d
 
 ## Staff workflow
 
-1. Register a parcel in two steps: contact information and parcel details. The server supplies the tracking number.
+1. Register a parcel in two steps: Contact details and Shipment details. The server supplies the tracking number.
 2. Print or download the real QR shipping label. Attach it to the parcel.
 3. Tap the QR icon beside tracking-number entry to open the full-screen rear camera; scan the parcel label, use the gallery, or enter the tracking number manually.
 4. Verify the located parcel and confirm its next movement. Open the full-width Movement history action in the selected parcel summary to view its chronological record (latest first). History opens in a dialog, not a separate workflow step.

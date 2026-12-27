@@ -406,10 +406,10 @@ export function App({gateway}: {gateway: ParcelGateway}) {
       {label ? <Label key={label.trackingNumber} parcel={label} feedback={feedback} onClose={() => {setLabel(null); clearFeedback(); focus(pageHeadingId);}} onScan={useLabel}/> : <>
         {tab === "register" && <section className="card registration-card" aria-labelledby="registration-step-heading">
           <div className="step-progress" aria-label={"Step " + registrationStep + " of 2"}>
-            <div><span>Step {registrationStep} of 2</span><span>{registrationStep === 1 ? "Contact details" : "Shipment details"}</span></div>
+            <div><span>Step {registrationStep} of 2</span></div>
             <div className="step-bars" aria-hidden="true"><i className="complete"/><i className={registrationStep === 2 ? "complete" : ""}/></div>
           </div>
-          <div className="card-heading"><div><h2 id="registration-step-heading" tabIndex={-1}>{registrationStep === 1 ? "Sender & recipient" : "Parcel details"}</h2><p>{registrationStep === 1 ? "Who is sending and receiving the parcel?" : "Where is it going, and what’s inside?"}</p></div></div>
+          <div className="card-heading"><div><h2 id="registration-step-heading" tabIndex={-1}>{registrationStep === 1 ? "Contact details" : "Shipment details"}</h2><p>{registrationStep === 1 ? "Who is sending and receiving the parcel?" : "Where is it going, and what’s inside?"}</p></div></div>
           <form onSubmit={register} className="form" noValidate aria-busy={busy}>
             {registrationStep === 1 ? <div className="form-section"><div className="form-grid">
               <Field name="sender" title="Sender name" required error={fieldErrors.sender}>
