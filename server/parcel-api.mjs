@@ -1,4 +1,6 @@
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHmac, timingSafeEqual } from 'node:crypto';
+import { isIP } from 'node:net';
+import { deliverNotifications } from './notification-worker.mjs';
 const BRANCHES = new Set(['Kingston','Mandeville','Montego Bay']);
 const TRACKING = /^PQ-[A-F0-9]{24}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -15,14 +17,41 @@ const field=(body,key,max,min=1)=>{
   return value;
 };
 const branch=(body,key)=>{const value=field(body,key,50); if(!BRANCHES.has(value)) invalid(); return value;};
+const STATUSES = new Set(['Registered','In transit','At destination branch','Out for delivery','Delivered','Delivery failed','Returning','Returned','Cancelled']);
+const EXCEPTION_ACTIONS=new Set(['fail_delivery','retry_delivery','start_return','confirm_return','cancel']);
+function filters(params,report=false){
+  const f={};
+  for(const key of ['from','to']){
+    const value=params.get(key);if(!value)continue;
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(value))invalid();
+    const date=new Date(value+'T00:00:00-05:00');
+    if(!Number.isFinite(date.valueOf())||new Date(value+'T00:00:00Z').toISOString().slice(0,10)!==value)invalid();
+    f[key]=date.toISOString();
+  }
+  if(f.from&&f.to&&f.from>=f.to)invalid();
+  const b=params.get('branch');if(b){if(!BRANCHES.has(b))invalid();f.branch=b;}
+  if(!report){
+    const q=params.get('q');if(q){if(q.length>100||/[\u0000-\u001f\u007f]/.test(q))invalid();f.q=q.trim();}
+    const status=params.get('status');if(status){if(!STATUSES.has(status))invalid();f.status=status;}
+    const cursor=params.get('cursor');if(cursor)f.cursor=tracking(cursor);
+    const limit=params.get('limit');if(limit){if(!/^\d{1,3}$/.test(limit)||Number(limit)<1||Number(limit)>100)invalid();f.limit=Number(limit);}
+  }
+  return f;
+}
 function registration(body){
   const recipientPhone=field(body,'recipientPhone',25);
   const digits=recipientPhone.replace(/\D/g,'');
   if(!/^[+\d][\d ()-]{6,24}$/.test(recipientPhone)||digits.length<7||digits.length>15) invalid();
   const weight=field(body,'weight',10,0);
   if(weight&&(!/^(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(weight)||Number(weight)<.01||Number(weight)>1000)) invalid();
-  return {sender:field(body,'sender',100),recipient:field(body,'recipient',100),recipientPhone,
+  const result={sender:field(body,'sender',100),recipient:field(body,'recipient',100),recipientPhone,
     origin:branch(body,'origin'),destination:branch(body,'destination'),description:field(body,'description',250),weight};
+  if(body.notificationEmail!==undefined&&body.notificationEmail!==''){
+    const email=field(body,'notificationEmail',254);
+    if(body.notificationConsent!==true||!/^\S+@[^\s@]+\.[^\s@]+$/.test(email))invalid();
+    result.notificationEmail=email.toLowerCase();result.notificationConsent=true;
+  }
+  return result;
 }
 function delivery(body){
   const receivedBy=field(body,'receivedBy',100);
@@ -74,7 +103,7 @@ function dbError(error){
   if(typeof error.code==='string'&&(error.code.startsWith('22')||error.code.startsWith('23'))) invalid();
   fail(503,'SERVICE_UNAVAILABLE');
 }
-export function createHandler({env=process.env,fetcher=globalThis.fetch,logger=console}={}){
+export function createHandler({env=process.env,fetcher=globalThis.fetch,logger=console,rateLimiter,operatorEnrollment}={}){
   function config(){
     const url=env.SUPABASE_URL?.replace(/\/+$/,'');
     const anon=env.SUPABASE_ANON_KEY;
@@ -106,6 +135,21 @@ export function createHandler({env=process.env,fetcher=globalThis.fetch,logger=c
     if(!result.ok) dbError(data||{});
     return data;
   }
+  function ipOf(request){
+    // Only trust the hosting platform's overwritten address header; otherwise use a shared bucket.
+    const value=env.VERCEL==='1'?request.headers.get('x-vercel-forwarded-for')?.trim():null;
+    return value&&isIP(value)?value:'shared';
+  }
+  async function limit(scope,subject){
+    const fingerprint=createHmac('sha256',env.RATE_LIMIT_SECRET||config().service).update(scope+':'+subject).digest('hex');
+    const allowed=rateLimiter?await rateLimiter(scope,fingerprint):await rpc('parcel_rate_limit',{p_scope:scope,p_fingerprint:fingerprint});
+    if(allowed!==true)fail(429,'RATE_LIMITED');
+  }
+  function workerAuthorized(request){
+    const value=request.headers.get('authorization')||'';
+    const expected=env.CRON_SECRET?'Bearer '+env.CRON_SECRET:'';
+    if(!expected||Buffer.byteLength(value)!==Buffer.byteLength(expected)||!timingSafeEqual(Buffer.from(value),Buffer.from(expected)))fail(401,'SIGN_IN_REQUIRED');
+  }
   return async function handle(request){
     const id=randomUUID();
     try{
@@ -118,7 +162,29 @@ export function createHandler({env=process.env,fetcher=globalThis.fetch,logger=c
       const method=request.method;
       if(extra.length) fail(404,'NOT_FOUND');
       if(resource==='health'&&!raw&&method==='GET') return response(200,{status:'ok'},id);
+      if(resource==='branches'&&!raw&&method==='GET') return response(200,[...BRANCHES],id);
+      if(resource==='internal'&&raw==='notifications'&&!sub&&['POST','GET'].includes(method)){
+        workerAuthorized(request);
+        const result=await deliverNotifications({env,fetcher,rpc});
+        if(result.configured===false)fail(503,'NOTIFICATIONS_NOT_CONFIGURED');
+        return response(200,result,id);
+      }
+      if(resource==='notifications'&&raw==='unsubscribe'&&!sub&&['POST','GET'].includes(method)){
+        // GET is harmless: mail scanners cannot unsubscribe without confirmation.
+        const token=url.searchParams.get('token');
+        if(method==='GET'){
+          if(!token||!(/^[a-f0-9]{64}$/.test(token)))fail(404,'NOT_FOUND');
+          return new Response('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Parcel updates</title><body><h1>Stop parcel email updates?</h1><form method="post"><button type="submit">Unsubscribe</button></form></body></html>',{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; form-action 'self'; frame-ancestors 'none'"}});
+        }
+        await limit('unsubscribe',ipOf(request));
+        let value=token;
+        if(!value){const body=await bodyOf(request);value=body.token;}
+        if(typeof value!=='string'||!(/^[a-f0-9]{64}$/.test(value)))fail(400,'INVALID_TOKEN');
+        await rpc('parcel_unsubscribe',{p_token:value});
+        return response(200,{unsubscribed:true},id);
+      }
       if(resource==='track'&&raw&&!sub&&method==='GET'){
+        await limit('public',ipOf(request));
         const data=await rpc('parcel_public_tracking',{p_tracking:tracking(raw)});
         if(data===null) fail(404,'PARCEL_NOT_FOUND');
         return response(200,data,id);
@@ -126,31 +192,56 @@ export function createHandler({env=process.env,fetcher=globalThis.fetch,logger=c
       let action, number=null;
       if(resource==='staff'&&raw==='session'&&!sub&&method==='GET') action='session';
       else if(resource==='parcels'&&!raw&&method==='POST') action='register';
+      else if(resource==='parcels'&&raw==='page'&&!sub&&method==='GET') action='page';
       else if(resource==='parcels'&&!raw&&method==='GET') action='list';
+      else if(resource==='reports'&&raw==='summary'&&!sub&&method==='GET') action='report';
+      else if(resource==='admin'&&raw==='staff'&&!sub&&method==='GET') action='staff_list';
+      else if(resource==='admin'&&raw==='staff'&&!sub&&method==='POST') action='staff_upsert';
       else if(resource==='parcels'&&raw&&!sub&&method==='GET'){action='find';number=tracking(raw);}
       else if(resource==='parcels'&&raw&&sub==='movements'&&method==='POST'){action='movement';number=tracking(raw);}
       else if(resource==='parcels'&&raw&&sub==='delivery'&&method==='POST'){action='delivery';number=tracking(raw);}
+      else if(resource==='parcels'&&raw&&sub==='exceptions'&&method==='POST'){action='exception';number=tracking(raw);}
       else fail(404,'NOT_FOUND');
       // No cookie authentication: explicit bearer tokens avoid ambient-cookie CSRF.
+      if(request.headers.has('authorization'))await limit('auth',ipOf(request));
       const user=await actor(request);
+      await limit('staff',user);
+      // Open enrolment is temporary and is not administrator provisioning.
+      // Remove this call and revoke operator roles before commercial launch.
+      if(operatorEnrollment)await operatorEnrollment(user);
+      else await rpc('parcel_enroll_operator',{p_actor:user});
       let key=null,payload={};
+      if(action==='page'||action==='report')payload=filters(url.searchParams,action==='report');
       if(method==='POST'){
         key=request.headers.get('idempotency-key');
         if(!key||!UUID.test(key)) fail(400,'IDEMPOTENCY_KEY_REQUIRED');
         const body=await bodyOf(request);
         if(action==='register') payload=registration(body);
         else if(action==='delivery') payload=delivery(body);
+        else if(action==='exception'){
+          const name=field(body,'action',30);
+          if(!EXCEPTION_ACTIONS.has(name))invalid();
+          payload={action:name,reason:field(body,'reason',300)};
+        }else if(action==='staff_upsert'){
+          const userId=field(body,'userId',36),role=field(body,'role',10);
+          if(!UUID.test(userId)||!['admin','staff'].includes(role)||typeof body.active!=='boolean')invalid();
+          const assignedBranch=body.branch===null&&role==='admin'?null:branch(body,'branch');
+          payload={userId,role,branch:assignedBranch,active:body.active};
+        }
         else {
           const status=field(body,'status',50);
           if(!['In transit','At destination branch','Out for delivery'].includes(status)) invalid();
           payload={status,location:branch(body,'location')};
         }
       }
-      const data=await rpc('parcel_staff_action',{p_actor:user,p_action:action,p_tracking:number,p_key:key,p_payload:payload});
+      const args={p_actor:user,p_action:action,p_tracking:number,p_key:key,p_payload:payload};
+      const data=action==='register'
+        ?await rpc('parcel_register_v2',{p_actor:user,p_key:key,p_payload:payload})
+        :await rpc(['page','report','staff_list','staff_upsert','exception'].includes(action)?'parcel_ops_action':'parcel_staff_action',args);
       if(data===null) fail(404,'PARCEL_NOT_FOUND');
       return response(action==='register'?201:200,data,id);
     }catch(error){
-      if(error instanceof HttpError) return response(error.status,{code:error.code},id);
+      if(error instanceof HttpError) return response(error.status,{code:error.code},id,error.status===429?{'Retry-After':'60'}:{});
       logger.error('parcel_api_failure',{requestId:id,errorType:error?.name||'Unknown'});
       return response(503,{code:'SERVICE_UNAVAILABLE'},id);
     }

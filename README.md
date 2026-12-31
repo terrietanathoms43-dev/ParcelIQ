@@ -1,14 +1,13 @@
 # ParcelIQ
 
-Team 3 capstone — parcel tracking and delivery for Swift Flying Couriers.
+Team 3 capstone — courier parcel tracking and delivery.
 
-## Backend integration
+The shared backend on main uses the existing ParcelIQ Supabase project. It implements registration, tracking, QR payload lookup, movement, proof of delivery, failed deliveries, returns and cancellation, dashboard reports, pagination, operator access, administrator authorization, notification outbox and rate limits.
 
-The shared backend on `main` implements the existing parcel movement workstream's proposed REST contract. It uses the existing ParcelIQ Supabase project. The staff frontend remains on its own branch until integrated; this commit does not replace its design or claim a live frontend deployment.
+- [Backend API and integration guide](docs/backend.md)
+- [Release, backup and recovery runbook](docs/operations.md)
+- SQL migrations: supabase/migrations/
+- Rollback-only database tests: supabase/tests/
+- HTTP and notification unit tests: node --test tests/*.test.mjs (Node 22+)
 
-- [API and integration guide](docs/backend.md)
-- SQL migrations: `supabase/migrations/`
-- Rollback-only integration checks: `supabase/tests/parcel_lifecycle.sql`
-- HTTP unit tests: `node --test tests/parcel-api.test.mjs` (Node 22+)
-
-The API does not contain sample parcels, service keys, or real customer information. Deployment requires server-side environment configuration, agreed staff provisioning, and integration testing with the actual React application. The courier's final display name, branch list and operational rules should be confirmed with the team.
+The staff frontend remains on its workstream branch; this commit does not replace it. The temporary shared operator enrolment intentionally permits all verified sign-ins to access the real operational database while the team tests. It does not grant administrator privileges. Before commercial use, the team must approve the administrator, remove automatic operator enrolment, revoke temporary operator access, reconcile test records, and complete deployment and live end-to-end verification. No fixture parcels or credentials are shipped.

@@ -1,54 +1,71 @@
-# ParcelIQ backend integration contract
+# Backend API contract
 
-## Architecture and configuration
+## Architecture
 
-The server uses Supabase Auth's verified user endpoint, with a server-only service-role key for two restricted RPCs. Tables are isolated in the non-exposed parcel_core schema with RLS and no client grants; only the API can read or mutate operational records. Client auth metadata cannot grant staff privileges. Supabase's existing customer bookmark table is preserved and restricted to the owning account.
+A same-origin HTTP server verifies Supabase Auth bearer tokens with /auth/v1/user; private server-only RPCs then enforce database permissions and write atomic transactions. All operational tables are in the non-exposed parcel_core schema with RLS and no anon/authenticated grants. Service-role keys never belong in frontend variables or repository files.
 
-Set SUPABASE_URL, SUPABASE_ANON_KEY and SUPABASE_SERVICE_ROLE_KEY in the server environment (see .env.example). Use the existing ParcelIQ project. Never place the service role key in VITE_ variables, client bundles, repository files, browser storage, or screenshots. The standalone Vercel function is api/index.mjs, with API rewrites in vercel.json. The local HTTP tests run without network credentials.
+Set SUPABASE_URL, SUPABASE_ANON_KEY and SUPABASE_SERVICE_ROLE_KEY on the server (see .env.example). The standalone Vercel entrypoint is api/index.mjs. The React HttpParcelGateway currently sends credentials but must attach the latest Supabase Auth access token as Authorization: Bearer TOKEN. Do not add a cookie-auth fallback. Use the existing Supabase Auth client for email/password signup, verification, token refresh, resetPasswordForEmail and password update after recovery; agree production redirect URLs and test the configured SMTP flow. Verify the client’s final branch list and name.
 
-Staff frontend integration: use Supabase Auth email/password with the existing project configuration; after successful verified email sign-in, attach the current session access token as Authorization: Bearer TOKEN to each staff API call (refresh via the auth client as needed). HttpParcelGateway currently sends credentials but not a bearer token, so the team must wire this into the authenticated shell. Do not use cookie authentication with the current API. The intended deployment is same-origin; split deployments require an explicit narrow CORS policy.
+## Access
 
-## Staff provisioning
+The user requested temporary shared access to the real application, not a sandbox or setting. A verified signed-in user who has no staff record is automatically enrolled as an operator by the server. Operators can perform cross-branch operational workflows and view shared data, but cannot provision staff/admin accounts. There are no preselected administrators. An inactive account cannot automatically re-enrol. Real administrator and staff roles are reserved for team approval. Operator opt-in notification records are suppressed (not forwarded to external recipients). Never put genuine customer details into the shared database while automatic operator enrolment remains active.
 
-Only an authorized database administrator can grant staff access. Verify the person's account and their real staff role with the courier, then insert their auth.users ID into parcel_core.staff with role 'staff' and the assigned branch, or role 'admin' for a confirmed administrator. Use active=false to revoke operational access immediately. Never let the signup form or front end set a role.
-
-Example template (replace placeholders with the verified values in the dashboard SQL editor):
-```sql
-insert into parcel_core.staff(user_id,role,branch)
-values ('<verified-auth-user-uuid>'::uuid,'staff','Kingston');
-```
-
-The three provisional branches match the current movement UI: Kingston, Mandeville, Montego Bay. The team must confirm the client’s actual branches and staff responsibilities before opening the system to real customers.
+Staff routes require verified bearer authentication; mutations require an Idempotency-Key UUID. Reuse that key only for retries of the same request. All API responses are JSON except the unsubscribe confirmation page. Cache-Control: no-store, request IDs, validation and privacy-safe errors are enforced. Rate limiting uses fixed one-minute windows, keyed by an HMAC of an authenticated actor or Vercel's overwritten request IP header, with a shared fallback bucket elsewhere. Limits: public 60/minute, auth 90/minute, staff 120/minute, unsubscribe 30/minute. Requests are denied with 429 and Retry-After rather than bypassing a failed limiter.
 
 ## Routes
 
-All responses are JSON, Cache-Control: no-store, with a request ID. Staff routes need a verified access token. All staff POST requests additionally require an Idempotency-Key UUID, retained when retrying an uncertain outcome. Public tracking requires an exact high-entropy tracking number; it never returns names, phone numbers, description, signature or staff identifiers.
+| Method | Path | Result or input |
+|---|---|---|
+| GET | /api/health | Handler health only |
+| GET | /api/branches | Provisional branch names |
+| GET | /api/staff/session | role, branch |
+| GET | /api/parcels | Legacy latest 100 summaries |
+| GET | /api/parcels/page | Paginated scoped summaries: items, nextCursor |
+| GET | /api/reports/summary | Scoped aggregate counts |
+| POST | /api/parcels | Registration, complete Parcel |
+| GET | /api/parcels/:trackingNumber | Staff-visible Parcel |
+| POST | /api/parcels/:trackingNumber/movements | status, location |
+| POST | /api/parcels/:trackingNumber/delivery | receivedBy, signaturePng |
+| POST | /api/parcels/:trackingNumber/exceptions | action, reason |
+| GET | /api/track/:trackingNumber | Public tracking |
+| GET | /api/admin/staff | Admin-only staff roster |
+| POST | /api/admin/staff | Admin-only userId, role, branch, active |
+| GET or POST | /api/internal/notifications | Protected worker; CRON_SECRET bearer only |
+| GET | /api/notifications/unsubscribe?token=TOKEN | Confirmation form, no change |
+| POST | /api/notifications/unsubscribe?token=TOKEN | Opt-out |
 
-| Verb | Route | Body / result |
-| --- | --- | --- |
-| GET | /api/health | Process health only; no database check |
-| GET | /api/staff/session | Staff role and assigned branch |
-| GET | /api/parcels | Up to 100 latest scoped parcel summaries |
-| POST | /api/parcels | sender, recipient, recipientPhone, origin, destination, description, weight (string; empty is allowed); complete Parcel |
-| GET | /api/parcels/:trackingNumber | Authorized Parcel |
-| POST | /api/parcels/:trackingNumber/movements | status, location; updated Parcel |
-| POST | /api/parcels/:trackingNumber/delivery | receivedBy, signaturePng (base64 PNG data URI); updated Parcel including protected proof |
-| GET | /api/track/:trackingNumber | Public tracking status and history |
+Registration requires sender, recipient, recipientPhone, origin, destination, description, weight (string, may be empty). Optional notificationEmail and notificationConsent:true must be supplied together and only with recipient consent. Actual operator-created notifications are suppressed; real staff notifications may be delivered after production email setup. Tracking numbers are generated by the DB: PQ- plus 24 uppercase hex characters. The QR label should encode this exact number.
 
-A staff Parcel includes trackingNumber, sender, recipient, recipientPhone, origin, destination, description, weight, history (status, location, recordedAt, oldest first), and optional proof (receivedBy, signaturePng, receivedAt). The server generates tracking numbers in PQ- plus 24 uppercase hexadecimal characters. The frontend generates the QR label using that returned value. The existing staff scanner can look it up directly.
+Staff Parcel retains the original frontend's trackingNumber, sender, recipient, recipientPhone, origin, destination, description, weight, history (oldest first), optional proof. New fields: operationalStatus, exceptions (status/location/reason/recordedAt), notificationsEnabled (subscription exists; does not guarantee that delivery is allowed). Public tracking exposes only tracking number, branch locations, effective status, normal history and sanitized exception history. No recipient, sender, phone, signature or reason is public.
 
-Errors: 400 invalid request / missing idempotency key; 401 sign-in required; 403 staff permission required; 404 PARCEL_NOT_FOUND (including parcels out of branch scope); 409 conflicting transition or idempotency key reused with different input; 413 payload too large; 415 JSON required; 422 invalid data; 503 service unavailable. Do not show server stack traces.
+### Pagination and reports
 
-Movement rules: Registered → In transit (origin branch) → At destination branch (destination branch) → Out for delivery (destination branch) → Delivered (destination branch, proof required). Staff can see parcels associated with their branch; only designated branch staff or admins can perform the next legal action. Delivery status and proof are committed atomically. Database time and staff actor are recorded for each movement. Concurrent changes are serialized per parcel; retries with the same key and exact action return the current parcel without duplicating writes. A different payload with the same key is rejected.
+Page query parameters: limit (1–100, default 50), cursor (nextCursor from last page), q (tracking number or sender/recipient name), status, branch, from, to. Date filters are YYYY-MM-DD, interpreted in Jamaica (from inclusive, to exclusive). Return items plus the next cursor or null. Do not use a cursor from different filters. Reports accept branch, from, to; total, delivered, active, failedDelivery, returned, cancelled, and byStatus describe the cohort of parcels registered in that interval, not the count of events that occurred in the interval. The legacy /api/parcels response remains an array for compatibility.
 
-Customer bookmark UI can use Supabase Auth and the public.saved_parcels table (user_id defaults to auth.uid(), tracking, saved_at). The client reads/inserts/deletes its own bookmarks and resolves each number through the public tracking endpoint. No saved parcel grants access to any private delivery details.
+### Movement and exceptional scenarios
 
-## Verification and release checklist
+Normal movement: Registered → In transit (origin) → At destination branch → Out for delivery → Delivered (destination, proof required). Staff can operate their assigned branch, admins and temporary operators can operate all branches. Status writes lock the parcel and history/proof are written atomically. Existing normal history remains compatible with the current frontend, but the frontend must display operationalStatus and exception events, and respect backend conflicts.
 
-- Existing database migration applied; SQL lifecycle integration test ran with service_role and rolled all test rows back.
-- API unit suite tests the transport, auth handling, request validation and error mapping with mocked upstream responses; run node --test tests/parcel-api.test.mjs.
-- The current deployment has not been exercised with real HTTP requests. Configure server environment, connect to the intended Vercel deployment, test sign-in and token refresh, verify staff provisioning and check public tracking rate limiting at the gateway/firewall before publishing.
-- Complete authenticated frontend integration, cross-device QR/camera testing and actual printed-label tests; confirm the client's live branch workflow.
-- Set a production backup and recovery plan, signature retention/access policy, monitoring, data privacy notice and operational support procedures. The list endpoint is limited to the latest 100 scoped parcels; pagination/reporting and exceptions such as failed deliveries or returns require team approval.
-- Supabase security advisor reports leaked-password protection disabled. Enable it if supported by the project plan, and review email verification/MFA and account/session controls. The private tables intentionally have no client RLS policies; they are inaccessible to the client roles.
-- No sample records, no initial staff member, and no live customer record creation.
+- fail_delivery: only from Out for delivery; records Delivery failed at destination; blocks normal progression.
+- retry_delivery: only from Delivery failed; clears block and returns to Out for delivery.
+- start_return: only from Delivery failed; records Returning at destination.
+- confirm_return: only from Returning; records Returned at origin.
+- cancel: only from Registered; records Cancelled at origin.
+
+Each exception needs a reason, audit actor, timestamp and idempotency key. These are provisional business rules; client needs to approve before live use. Do not delete records or reverse terminal state casually.
+
+### Administration
+
+After the team confirms the initial administrator, a database administrator provisions the verified auth.users UUID to parcel_core.staff with role admin. Then the admin API grants/revokes staff accounts using a verified user UUID, role staff or admin, branch (required for staff), active boolean. Admin actions are audited and cannot modify their own membership. Existing revoked accounts do not re-enrol. Do not use signup metadata or client-provided email to authorize admin.
+
+### Notifications
+
+The persistent outbox is written transactionally with opted-in parcel events. A worker leases up to 10 events, uses Resend with a per-event idempotency key, completes only its own lease, retries transient failures with bounded backoff (five attempts, first attempt + 23h safety window), and suppresses unsubscribed or operator-generated notifications. A signed-in operator cannot invoke the worker. Environment variables RESEND_API_KEY, PARCEL_NOTIFICATION_FROM, PUBLIC_APP_URL, CRON_SECRET must be configured securely. Sender domain must be verified. Schedule the protected worker using an approved scheduler at an interval within the retry window; no scheduling or external mail has been activated. The emails contain tracking/status and an opt-out link, not private proof. A message already in-flight may still arrive after opt-out.
+
+### Customer bookmarks
+
+Supabase Auth users can select/insert/delete their own bookmarks in public.saved_parcels. The client uses tracking number and resolves through public tracking. A saved parcel grants no staff permissions.
+
+### Verification
+
+HTTP tests: node --test tests/*.test.mjs. These mock upstream services, and do not send email. Database integration scripts in supabase/tests are rollback-only. They exercise real RPCs, RLS/grants, branch and role access, state transitions, idempotency, public privacy, pagination, notifications, exceptions, and rate limits. The current UI must be integrated and tested against deployed HTTPS endpoints. See operations.md for launch and backup checklists.
