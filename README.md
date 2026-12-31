@@ -6,6 +6,7 @@ The shared backend on main uses the existing ParcelIQ Supabase project. It imple
 
 - [Backend API and integration guide](docs/backend.md)
 - [Release, backup and recovery runbook](docs/operations.md)
+- [Brevo authentication and notification setup](docs/brevo.md)
 - SQL migrations: supabase/migrations/
 - Rollback-only database tests: supabase/tests/
 - HTTP and notification unit tests: node --test tests/*.test.mjs (Node 22+)

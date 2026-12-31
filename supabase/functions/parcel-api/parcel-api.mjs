@@ -146,10 +146,12 @@ export function createHandler({env=process.env,fetcher=globalThis.fetch,logger=c
     const allowed=rateLimiter?await rateLimiter(scope,fingerprint):await rpc('parcel_rate_limit',{p_scope:scope,p_fingerprint:fingerprint});
     if(allowed!==true)fail(429,'RATE_LIMITED');
   }
-  function workerAuthorized(request){
+  async function workerAuthorized(request){
     const value=request.headers.get('authorization')||'';
     const expected=env.CRON_SECRET?'Bearer '+env.CRON_SECRET:'';
-    if(!expected||Buffer.byteLength(value)!==Buffer.byteLength(expected)||!timingSafeEqual(Buffer.from(value),Buffer.from(expected)))fail(401,'SIGN_IN_REQUIRED');
+    if(expected&&Buffer.byteLength(value)===Buffer.byteLength(expected)&&timingSafeEqual(Buffer.from(value),Buffer.from(expected)))return;
+    const match=value.match(/^Bearer (parcel-cron-[a-f0-9]{64})$/);
+    if(!match||await rpc('parcel_verify_scheduler',{p_token:match[1]})!==true)fail(401,'SIGN_IN_REQUIRED');
   }
   return async function handle(request){
     const id=randomUUID();
@@ -165,7 +167,7 @@ export function createHandler({env=process.env,fetcher=globalThis.fetch,logger=c
       if(resource==='health'&&!raw&&method==='GET') return response(200,{status:'ok'},id);
       if(resource==='branches'&&!raw&&method==='GET') return response(200,[...BRANCHES],id);
       if(resource==='internal'&&raw==='notifications'&&!sub&&['POST','GET'].includes(method)){
-        workerAuthorized(request);
+        await workerAuthorized(request);
         const result=await deliverNotifications({env,fetcher,rpc});
         if(result.configured===false)fail(503,'NOTIFICATIONS_NOT_CONFIGURED');
         return response(200,result,id);

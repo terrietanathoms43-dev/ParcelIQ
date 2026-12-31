@@ -30,7 +30,7 @@ Staff routes require verified bearer authentication; mutations require an Idempo
 | GET | /api/track/:trackingNumber | Public tracking |
 | GET | /api/admin/staff | Admin-only staff roster |
 | POST | /api/admin/staff | Admin-only userId, role, branch, active |
-| GET or POST | /api/internal/notifications | Protected worker; CRON_SECRET bearer only |
+| GET or POST | /api/internal/notifications | Protected worker; single-use database scheduler nonce or optional CRON_SECRET bearer |
 | GET | /api/notifications/unsubscribe?token=TOKEN | Confirmation form, no change |
 | POST | /api/notifications/unsubscribe?token=TOKEN | Opt-out |
 
@@ -60,7 +60,7 @@ After the team confirms the initial administrator, a database administrator prov
 
 ### Notifications
 
-The persistent outbox is written transactionally with opted-in parcel events. A worker leases up to 10 events, uses Resend with a per-event idempotency key, completes only its own lease, retries transient failures with bounded backoff (five attempts, first attempt + 23h safety window), and suppresses unsubscribed or operator-generated notifications. A signed-in operator cannot invoke the worker. Environment variables RESEND_API_KEY, PARCEL_NOTIFICATION_FROM, PUBLIC_APP_URL, CRON_SECRET must be configured securely. Sender domain must be verified. Schedule the protected worker using an approved scheduler at an interval within the retry window; no scheduling or external mail has been activated. The emails contain tracking/status and an opt-out link, not private proof. A message already in-flight may still arrive after opt-out.
+The persistent outbox is written transactionally with opted-in parcel events. A worker leases up to five events, uses Brevo's transactional API with a per-event idempotency key, completes only its own lease, retries transient failures with bounded backoff (up to five attempts within the 12-minute database retry window and a 13-minute worker cutoff), and suppresses unsubscribed or operator-generated notifications. The private database scheduler runs every minute, invoking the Edge endpoint only when a deliverable event is due; it issues and consumes a short-lived single-use authorization nonce. A signed-in operator cannot invoke the worker. Configure server-only BREVO_API_KEY, BREVO_SENDER_EMAIL, BREVO_SENDER_NAME and optionally PARCEL_API_BASE_URL or PUBLIC_APP_URL. The SMTP setup for Supabase Auth is separate from the Brevo API key used here. See [Brevo setup](brevo.md). The emails contain tracking/status and an opt-out link, not private proof. A message already in-flight may still arrive after opt-out.
 
 ### Customer bookmarks
 

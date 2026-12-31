@@ -43,3 +43,9 @@ test('administrator action cannot assign arbitrary role',async()=>{const {handle
 test('notification consent required before opt-in',async()=>{const {handle}=setup();assert.equal((await handle(req('/api/parcels',{method:'POST',payload:{...registration,notificationEmail:'fixture@example.invalid'}}))).status,422);assert.equal((await handle(req('/api/parcels',{method:'POST',payload:{...registration,notificationEmail:'fixture@example.invalid',notificationConsent:true}}))).status,201);});
 test('worker endpoint requires server secret without claiming messages',async()=>{const {handle,calls}=setup();assert.equal((await handle(req('/api/internal/notifications'))).status,401);assert.equal(calls.length,0);});
 test('unsubscribe GET confirmation is read-only; POST invokes restricted RPC',async()=>{const {handle,calls}=setup(true);const token='a'.repeat(64);assert.equal((await handle(req('/api/notifications/unsubscribe?token='+token,{token:null}))).status,200);assert.equal(calls.length,0);const res=await handle(req('/api/notifications/unsubscribe?token='+token,{method:'POST',token:null}));assert.equal(res.status,200);assert.ok(calls[0].url.endsWith('/parcel_unsubscribe'));});
+
+test('single-use scheduled worker authorization validates against private RPC',async()=>{
+  const calls=[];const handle=createHandler({env,fetcher:async(url,opt)=>{calls.push(url);assert.ok(url.endsWith('parcel_verify_scheduler'));assert.deepEqual(JSON.parse(opt.body),{p_token:'parcel-cron-'+'a'.repeat(64)});return Response.json(true);}});
+  const res=await handle(req('/api/internal/notifications',{token:'parcel-cron-'+'a'.repeat(64)}));assert.equal(res.status,503);assert.equal(calls.length,1);
+});
+
