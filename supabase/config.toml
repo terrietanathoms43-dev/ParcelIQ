@@ -1,0 +1,4 @@
+project_id = "ParcelIQ"
+
+[functions.parcel-api]
+verify_jwt = false

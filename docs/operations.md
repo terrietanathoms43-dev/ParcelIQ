@@ -28,4 +28,4 @@ Reference: https://supabase.com/docs/guides/platform/backups
 
 ## Current known status
 
-Shared database migrations and rollback-only integration checks applied; no fixture rows retained. HTTP unit tests use mocked external services. Administrator assignment, live frontend/deployment integration, sender/worker scheduling, backup destination/restore drill and commercial access lockdown remain outstanding. No production credentials or customer records are stored in this repo.
+Shared database migrations and rollback-only integration checks applied; no fixture rows retained. HTTP unit tests use mocked external services. The Edge API was deployed and smoke-tested (health, unknown tracking and missing-auth denial). Administrator assignment, authenticated frontend integration, approved browser origins, sender/worker scheduling, backup destination/restore drill and commercial access lockdown remain outstanding. No production credentials or customer records are stored in this repo.
